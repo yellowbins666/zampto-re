@@ -15,7 +15,7 @@ from seleniumbase import SB
 # 基础配置
 # ============================================================
 
-SCRIPT_VERSION = "2026-11-20-v16-canvas-visual"
+SCRIPT_VERSION = "2026-11-25-v17-canvas-archive"
 
 EMAIL = os.environ.get("ZAM_PTO_EMAIL", "").strip()
 PASSWORD = os.environ.get("ZAM_PTO_PASSWORD", "").strip()
@@ -1319,6 +1319,12 @@ def _quick_visual_click(sb, target: str, wait_s: int = 240) -> bool:
     except Exception:
         vp = None
     save_screenshot(sb, "renew_quick_canvas.png")
+    # v17：另存一份带时间戳的归档（截图 + 几何），避免下一轮覆盖，
+    # 事后能逐轮复核目标卡与点击坐标；固定名文件仍是「最新一轮」。
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    archive_png = os.path.join(base, f"renew_quick_canvas_{stamp}.png")
+    archive_info = os.path.join(base, f"renew_quick_canvas_{stamp}.json")
+    save_screenshot(sb, archive_png)
     payload = {
         "target": target,
         "canvas": cinfo,
@@ -1327,6 +1333,8 @@ def _quick_visual_click(sb, target: str, wait_s: int = 240) -> bool:
     }
     try:
         with open(info_path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        with open(archive_info, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
     except OSError as exc:
         print(f"⚠️ 视觉定位信息落盘失败: {exc}")
