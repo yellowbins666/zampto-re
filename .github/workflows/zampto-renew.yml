@@ -15,7 +15,14 @@
 #     "final": "remote"). The config is validated with
 #     `sing-box check -c` before it is started, so a bad config fails
 #     loudly here instead of surfacing as a proxy timeout later.
-#  4. Everything else is unchanged from v9: seleniumbase==4.57.1,
+#  4. 2026-11-27: the vless+ws branch now applies the remaining two
+#     locally proven fixes the first patch missed — a "?ed=2048" suffix
+#     in the ws path is split out into max_early_data +
+#     early_data_header_name (otherwise the origin returns 404 and the
+#     proxy check times out), and tls.alpn is pinned to ["http/1.1"]
+#     for ws+tls nodes. sing-box log level raised to info and the
+#     proxy-check step now dumps /tmp/sing-box.log when it fails.
+#  5. Everything else is unchanged from v9: seleniumbase==4.57.1,
 #     hCaptcha detection + vendor rotation in renew.py, login
 #     "Your request was blocked" fast-fail, daily 05:00 HKT schedule
 #     (cron 0 21 UTC) + workflow_dispatch.
@@ -158,7 +165,21 @@ jobs:
           if scheme == "vless" and outbound is not None:
               _t = (q.get("type") or "tcp").lower()
               if _t == "ws":
-                  outbound["transport"] = {"type": "ws", "path": q.get("path") or "/", "headers": {"Host": q.get("host") or q.get("sni") or ""}}
+                  _path = q.get("path") or "/"
+                  _transport = {"type": "ws", "path": _path, "headers": {"Host": q.get("host") or q.get("sni") or ""}}
+                  # 本地实证（2026-11-27）：ws 路径里的 ?ed=2048 必须拆出来，
+                  # 否则源站回 404、代理永远连不通。
+                  if "?ed=" in _path:
+                      _base, _tail = _path.split("?ed=", 1)
+                      _ed = _tail.split("&")[0].split("?")[0]
+                      if _ed.isdigit():
+                          _transport["path"] = _base
+                          _transport["max_early_data"] = int(_ed)
+                          _transport["early_data_header_name"] = "Sec-WebSocket-Protocol"
+                  outbound["transport"] = _transport
+                  # 本地实证：ws+tls 须把 alpn 钉在 http/1.1，否则 CF 可能协商 h2 导致升级失败。
+                  if outbound["tls"].get("enabled"):
+                      outbound["tls"]["alpn"] = ["http/1.1"]
               elif _t == "grpc":
                   outbound["transport"] = {"type": "grpc", "service_name": q.get("serviceName") or q.get("path") or ""}
               elif _t in ("http", "httpupgrade"):
@@ -169,7 +190,7 @@ jobs:
               raise SystemExit(f"unsupported scheme: {scheme} (this step supports hysteria2/vless/trojan)")
 
           config = {
-              "log": {"level": "warn"},
+              "log": {"level": "info"},
               "dns": {
                   "servers": [
                       {"type": "https", "tag": "remote", "server": "1.1.1.1", "detour": "proxy"},
@@ -225,6 +246,8 @@ jobs:
           done
 
           echo "代理连接失败"
+          echo "--- sing-box.log（失败原因看这里） ---"
+          cat /tmp/sing-box.log
           exit 1
 
       - name: 运行 ZamPTO 续期脚本
